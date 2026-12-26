@@ -1,0 +1,68 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  FANCONTROL_URL: https://github.com/Rem0o/FanControl.Releases/releases/download/V291/FanControl_291_net_4_8.zip
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check version
+        if: github.ref_type == 'tag'
+        run: |
+          $version = dotnet msbuild src/FanControl.MiniBookXU300 -getProperty:Version
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "the project version is $version, the tag is $env:GITHUB_REF_NAME" }
+
+      - name: Download Fan Control
+        run: |
+          $archive = "$env:RUNNER_TEMP\FanControl.zip"
+          Invoke-WebRequest $env:FANCONTROL_URL -OutFile $archive
+          Expand-Archive $archive "$env:RUNNER_TEMP\FanControl"
+
+      - name: Build
+        run: dotnet build -c Release "-p:FanControlDir=$env:RUNNER_TEMP\FanControl"
+
+      - name: Package
+        run: |
+          New-Item package -ItemType Directory
+          Copy-Item src/FanControl.MiniBookXU300/bin/Release/netstandard2.0/FanControl.MiniBookXU300.dll, THIRD-PARTY-NOTICES.md package
+          Copy-Item lib/PawnIO.Modules/COPYING package/LGPL-2.1.txt
+          Compress-Archive package/* FanControl.MiniBookXU300.zip
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: package
+          path: FanControl.MiniBookXU300.zip
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: package
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$GITHUB_REF_NAME" FanControl.MiniBookXU300.zip --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
